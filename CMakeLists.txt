@@ -5,12 +5,19 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Active les warnings de compilation (bonne pratique embarqué)
+# Enable strict compiler warnings
 add_compile_options(-Wall -Wextra -Wpedantic)
 
 include_directories(include)
 
 add_executable(aerotelem_node
     src/main.cpp
+    src/telemetry.cpp
+)
+
+add_executable(drone_live
+    src/drone_live.cpp
+    src/serial_port.cpp
+    src/msp.cpp
     src/telemetry.cpp
 )

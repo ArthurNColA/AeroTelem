@@ -1,27 +1,47 @@
-# AeroTelem — Embedded C++17 & ROS 2 Telemetry Driver
+# AeroTelem — Embedded C++17 Telemetry & Betaflight MSP Drone Driver
 
-Lightweight binary telemetry protocol parser and real-time driver written in **C++17**, designed for serial (**UART**) communication between an embedded flight/robot controller (**STM32**) and an onboard Linux computer (**ROS 2**).
+Lightweight real-time telemetry driver and serial communication stack written in **C++17** (POSIX Linux), tested live over USB/UART directly against an **STM32 Betaflight FPV Flight Controller** (`/dev/ttyACM0`).
 
-## Architecture & Features
+## Architecture & Implemented Modules
 
-* **Binary Frame Protocol (`encode_frame` / `decode_frame`)**:
-  * Fixed 8-byte packet structure with dual synchronization headers (`0xAA 0x55`).
-  * 16-bit signed attitude encoding (`roll`, `pitch` in decidegrees, MSB/LSB big-endian packing) and 8-bit battery status.
-  * XOR payload checksum verification for noise rejection on serial lines.
-* **Byte-Stream State Machine (`FrameParser`)**:
-  * Non-blocking byte-by-byte parser (`WAIT_HEADER_1` $\rightarrow$ `WAIT_HEADER_2` $\rightarrow$ `READ_PAYLOAD`) resilient to line noise and false header starts.
-* **Real-Time Sensor Filtering (`MovingAverageFilter`)**:
-  * Configurable sliding-window moving average filter using `std::deque<int16_t>` with 32-bit signed accumulation (`int32_t`) to prevent integer overflow.
-* **Telemetry Driver & Flight Safety Monitor (`TelemetryDriver`)**:
-  * End-to-end acquisition pipeline combining byte-stream parsing, dual-axis attitude filtering, and prioritized flight safety diagnostics (`CRITICAL_ANGLE`, `LOW_BATTERY`, `NOMINAL`).
-* **Multi-Threaded Concurrency (`ThreadSafeTelemetry`)**:
-  * Thread-safe synchronization between high-rate UART RX acquisition and consumer threads using RAII mutex locking (`std::mutex`, `std::lock_guard`).
+* **POSIX Linux Serial Driver (`include/serial_port.hpp`, `src/serial_port.cpp`)**:
+  * RAII C++ wrapper around Linux `<termios.h>`, `<fcntl.h>`, and `<unistd.h>` (`open`, `read`, `write`, `close`).
+  * Configured in raw binary mode (`115200` baud, `8N1`, `cfmakeraw`, 200 ms read timeout via `VMIN`/`VTIME`).
+* **Betaflight MSP v1 Protocol (`include/msp.hpp`, `src/msp.cpp`)**:
+  * Request builder (`$M<`) for `MSP_ATTITUDE` (ID `108`) and 12-byte response decoder (`$M>`).
+  * Little-Endian signed 16-bit extraction (Roll/Pitch in decidegrees, Yaw in degrees) with XOR payload checksum verification.
+* **Live FPV Drone Telemetry Monitor (`src/drone_live.cpp`)**:
+  * Real-time 20 Hz acquisition loop communicating directly with an STM32 flight controller over `/dev/ttyACM0` (handling partial USB serial reads).
+  * Dual-axis Roll/Pitch smoothing via `MovingAverageFilter` and live `CRITICAL ANGLE` safety alerting ($> \pm 45^\circ$).
+* **Custom Binary Telemetry & Concurrency Stack (`include/telemetry.hpp`, `src/telemetry.cpp`)**:
+  * **Binary Frame Protocol (`encode_frame` / `decode_frame`)**: 8-byte framed protocol (`0xAA 0x55`) with XOR checksum.
+  * **Byte-Stream State Machine (`FrameParser`)**: Non-blocking byte-by-byte parser (`WAIT_HEADER_1` $\rightarrow$ `WAIT_HEADER_2` $\rightarrow$ `READ_PAYLOAD`) resilient to serial noise.
+  * **Real-Time Filtering (`MovingAverageFilter`)**: Configurable `std::deque<int16_t>` sliding-window filter with 32-bit signed accumulation (`int32_t`) to prevent overflow.
+  * **Flight Safety & Multi-Threading (`TelemetryDriver`, `ThreadSafeTelemetry`)**: Prioritized flight diagnostics (`CRITICAL_ANGLE`, `LOW_BATTERY`, `NOMINAL`) with RAII `std::mutex` / `std::lock_guard` thread synchronization.
 
-## Build & Run Tests (Linux / WSL2)
+## Build & Run (Linux / WSL2)
 
 ```bash
 mkdir -p build && cd build
 cmake ..
 make
+```
+
+### 1. Run Unit Test Suite (Protocol, State Machine, Filter, Safety & Multi-Threading)
+```bash
 ./aerotelem_node
 ```
+
+### 2. Run Live Telemetry Monitor on an STM32 Betaflight Flight Controller
+```bash
+./drone_live
+```
+Example real-time output captured directly from an STM32 FPV flight controller over `/dev/ttyACM0`:
+```text
+Roll:   -0.7 deg | Pitch:    3.0 deg | Yaw:  29 deg
+Roll:  -31.4 deg | Pitch:  -14.0 deg | Yaw:  18 deg
+Roll:  -55.0 deg | Pitch:  -41.7 deg | Yaw: 352 deg  [ALERT: CRITICAL ANGLE!]
+```
+
+## Next Steps (Roadmap)
+* Wrap the live MSP / serial acquisition thread into a **ROS 2 Jazzy** publisher node (`/telemetry/attitude`, `/telemetry/safety`).
